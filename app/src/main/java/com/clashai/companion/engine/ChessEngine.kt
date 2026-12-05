@@ -31,7 +31,7 @@ private const val INF = 1000000
 private const val MAXP = 96
 private const val MATE_BOUND = MATE - 1000
 private const val STK = 2048
-private const val TT_SIZE = 1 shl 19
+private const val TT_SIZE = 1 shl 20
 
 private val KN_DF = intArrayOf(1, 2, 2, 1, -1, -2, -2, -1)
 private val KN_DR = intArrayOf(2, 1, -1, -2, -2, -1, 1, 2)
@@ -300,7 +300,7 @@ internal class ChessEngine {
     // transposition table
     private val ttKey = LongArray(TT_SIZE)
     private val ttMove = IntArray(TT_SIZE)
-    private val ttScore = ShortArray(TT_SIZE)
+    private val ttScore = IntArray(TT_SIZE)
     private val ttDepth = ByteArray(TT_SIZE)
     private val ttFlag = ByteArray(TT_SIZE)   // 0 empty, 1 exact, 2 lower bound, 3 upper bound
 
@@ -1110,7 +1110,7 @@ internal class ChessEngine {
         if (ttFlag[idx].toInt() == 0 || ttKey[idx] == hash || ttDepth[idx].toInt() <= depth + 2) {
             ttKey[idx] = hash
             ttMove[idx] = bestMove
-            ttScore[idx] = max(-32000, min(32000, st)).toShort()
+            ttScore[idx] = st
             ttDepth[idx] = depth.toByte()
             ttFlag[idx] = flag.toByte()
         }

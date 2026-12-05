@@ -8,6 +8,7 @@
 
     <application
         android:name=".App"
+        android:extractNativeLibs="true"
         android:allowBackup="true"
         android:label="AI Player"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"

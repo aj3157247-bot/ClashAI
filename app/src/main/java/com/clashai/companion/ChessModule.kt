@@ -366,6 +366,7 @@ class ChessModule : GameModule {
             val dd = abs(c[0] - colors[3]) + abs(c[1] - colors[4]) + abs(c[2] - colors[5])
             if (min(dl, dd) < 90) continue
             if (c[0] - c[2] < 50 || c[0] < c[1]) continue
+            if (c[1] * 10 < c[0] * 6) continue // red glow of a king in check is not a last-move mark
             if (obs.feat[i] > t) bright++ else dark++
         }
         return if (bright > 0 && dark == 0) 1 else if (dark > 0 && bright == 0) 0 else -1
@@ -393,6 +394,7 @@ class ChessModule : GameModule {
     private fun buildFromScreen(obs: Obs, t: Int, m: Int, px: IntArray, g: BoardDetector.Geo): Boolean {
         val feats = squareFeatures(obs.occ)
         val kind = IntArray(64)
+        val unknown = ArrayList<Int>()
         var brightKingRow = -1
         var darkKingRow = -1
         var brightTop = 0
@@ -401,12 +403,34 @@ class ChessModule : GameModule {
             val f = feats[i] ?: continue
             val bright = obs.feat[i] > t
             val piece = PieceClassifier.classify(f, bright, PieceClassifier.hintOnSquare(px, cachedW, cachedH, g, i / 8, i % 8))
-            if (piece == 0) return false
+            if (bright) {
+                if (i / 8 <= 3) brightTop++ else brightBottomCount++
+            }
+            if (piece == 0) {
+                unknown.add(i)
+                continue
+            }
             kind[i] = piece
             if (piece == Chess.K) brightKingRow = i / 8
             if (piece == -Chess.K) darkKingRow = i / 8
-            if (bright) {
-                if (i / 8 <= 3) brightTop++ else brightBottomCount++
+        }
+        // A king in check is drawn on a red glow, so its shape is often not recognised. When a king is missing,
+        // an unrecognised piece of that army is that king (at most two such pieces are tolerated).
+        if (unknown.size > 2) return false
+        var haveBrightKing = brightKingRow >= 0
+        var haveDarkKing = darkKingRow >= 0
+        for (i in unknown) {
+            val bright = obs.feat[i] > t
+            if (bright && !haveBrightKing) {
+                kind[i] = Chess.K
+                brightKingRow = i / 8
+                haveBrightKing = true
+            } else if (!bright && !haveDarkKing) {
+                kind[i] = -Chess.K
+                darkKingRow = i / 8
+                haveDarkKing = true
+            } else {
+                return false
             }
         }
         // Which army stands at the bottom of the screen (= the army we play)?

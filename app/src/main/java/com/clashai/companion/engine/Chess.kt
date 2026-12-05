@@ -274,6 +274,9 @@ object Chess {
     @Volatile
     private var sfUsed = false
 
+    /** Which engine chose the last move (shown in the bot's log). */
+    fun engineName(): String = if (sfUsed) "Stockfish" else "موتور داخلی"
+
     /** Depth reached and score (centipawns, for the side to move) of the last search. */
     fun lastDepth(): Int = if (sfUsed) StockfishEngine.lastDepth else engine.lastDepth
 

@@ -41,8 +41,8 @@ object GameProfiles {
         GameProfile(
             "Racing",
             GameCategory.RACING,
-            false,
-            "بازی‌های مسابقه‌ای؛ نیازمند موتور اختصاصی"
+            true,
+            "ماشین‌سواری Street Racing 3D؛ کنترل دستی با دکمه‌های فلش و نیترو"
         )
     )
 }

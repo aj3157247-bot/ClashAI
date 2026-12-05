@@ -30,4 +30,10 @@ interface GameModule {
 
     /** Chooses one action for the frame. Must return quickly. */
     fun decide(frame: Bitmap): GameAction
+
+    /** True for fast games (racing): the agent then takes screenshots as fast as Android allows. */
+    val realtime: Boolean get() = false
+
+    /** How long this module may do nothing before the cloud AI is asked to look at the screen. */
+    val idleFallbackMs: Long get() = 30_000L
 }

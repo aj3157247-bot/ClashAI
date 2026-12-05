@@ -12,6 +12,7 @@ class App : Application() {
         CrashLog.install(this)
         AiSettings.init(this)
         PieceClassifier.load(this)
+        GameRegistry.register(RacingModule())
         GameRegistry.register(LudoModule())
         GameRegistry.register(ChessModule())
         GameRegistry.register(GrokGameModule())

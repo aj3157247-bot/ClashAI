@@ -20,6 +20,10 @@ object AgentLoop {
     @Volatile
     private var running = false
 
+    /** Set by the last module that acted: racing games need the fastest possible screenshots. */
+    @Volatile
+    private var moduleRealtime = false
+
     private val thread = HandlerThread("AgentLoop").apply { start() }
     private val handler = Handler(thread.looper)
 
@@ -32,7 +36,7 @@ object AgentLoop {
                 // Keep the loop alive if a single frame fails, and show why.
                 AdviceLog.error("خطای حلقه: " + e.javaClass.simpleName + ": " + (e.message ?: ""))
             }
-            handler.postDelayed(this, if (AiSettings.realtime) FAST_TICK_MS else TICK_MS)
+            handler.postDelayed(this, if (AiSettings.realtime || moduleRealtime) FAST_TICK_MS else TICK_MS)
         }
     }
 
@@ -41,6 +45,7 @@ object AgentLoop {
     fun start() {
         if (running) return
         running = true
+        moduleRealtime = false
         capturing = false
         captureStartedAt = 0L
         captureToken++
@@ -97,7 +102,7 @@ object AgentLoop {
 
         // Ask for a fresh screenshot. Only one request at a time.
         val now = System.currentTimeMillis()
-        val gap = if (AiSettings.realtime) FAST_CAPTURE_GAP_MS else CAPTURE_GAP_MS
+        val gap = if (AiSettings.realtime || moduleRealtime) FAST_CAPTURE_GAP_MS else CAPTURE_GAP_MS
         if (capturing && now - captureStartedAt > CAPTURE_TIMEOUT_MS) {
             // A timed-out callback may still arrive later; its token prevents it
             // from publishing an obsolete frame over a newer screenshot.
@@ -149,10 +154,11 @@ object AgentLoop {
                 )
                 return
             }
+            moduleRealtime = module.realtime
             var action = module.decide(frame)
             val t = System.currentTimeMillis()
             if (action === GameAction.Wait && module.id != CLOUD_ID && AiSettings.mode == AiSettings.MODE_AUTO &&
-                AiSettings.cloudAllowed() && t - lastActionAt >= STUCK_MS
+                AiSettings.cloudAllowed() && t - lastActionAt >= module.idleFallbackMs
             ) {
                 // The local module has been idle for a long time (a menu, an ad, a "game over" dialog?).
                 // Let the cloud AI look at the screen once.

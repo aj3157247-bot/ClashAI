@@ -848,7 +848,7 @@ class ChessModule : GameModule {
         private const val DETECT_GAP_MS = 2500L
         private const val TAP_GAP_MS = 400L
         private const val SETTLE_MS = 1300L
-        private const val THINK_MS = 2000L
+        private const val THINK_MS = 3000L
         private const val LOST_AFTER = 14
         private const val RESYNC_AFTER = 3
         private const val OPPONENT_TIMEOUT_MS = 20000L

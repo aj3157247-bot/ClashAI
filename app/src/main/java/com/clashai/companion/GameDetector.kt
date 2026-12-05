@@ -14,6 +14,7 @@ object GameDetector {
             "ludo" in name -> GameProfiles.profiles[0]
             "chess" in name -> GameProfiles.profiles[1]
             "puzzle" in name -> GameProfiles.profiles[2]
+            "streetracing" in name || "racing" in name -> GameProfiles.profiles[3]
 
             else -> GameProfile(
                 name = packageName,

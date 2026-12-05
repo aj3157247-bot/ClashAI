@@ -674,12 +674,29 @@ class ChessModule : GameModule {
                 pos = p
                 lastChangeAt = now
             } else {
-                if (now - lastSaidAt > 4000L) {
-                    lastSaidAt = now
-                    AdviceLog.info("شطرنج: نوبت حریف است، منتظرم")
+                // Second opinion from the screen: the "last move" marks show who moved last. If the opponent
+                // moved last, it is our turn, whatever the tracker believes.
+                var ours = false
+                if (now - lastChangeAt > 1800L) {
+                    val px0 = cachedPx
+                    if (px0 != null) {
+                        val mv = lastMoverBright(obsFor(mode), threshold, px0, g)
+                        ours = (mv == 1 && !weWhite) || (mv == 0 && weWhite)
+                    }
                 }
-                nextAt = now + 350L
-                return GameAction.Wait
+                if (ours) {
+                    AdviceLog.info("شطرنج: از علامت آخرین حرکت معلوم شد نوبت من است")
+                    p = ChessPos(p.sq, weWhite, p.castle, p.ep)
+                    pos = p
+                    lastChangeAt = now
+                } else {
+                    if (now - lastSaidAt > 4000L) {
+                        lastSaidAt = now
+                        AdviceLog.info("شطرنج: نوبت حریف است، منتظرم")
+                    }
+                    nextAt = now + 350L
+                    return GameAction.Wait
+                }
             }
         }
 
@@ -851,7 +868,7 @@ class ChessModule : GameModule {
         private const val THINK_MS = 3000L
         private const val LOST_AFTER = 14
         private const val RESYNC_AFTER = 3
-        private const val OPPONENT_TIMEOUT_MS = 20000L
+        private const val OPPONENT_TIMEOUT_MS = 12000L
         private const val BOOTSTRAP_GAP_MS = 1500L
         private const val MAX_PLIES = 3
         private const val SAT_LIMIT = 45

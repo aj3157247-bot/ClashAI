@@ -14,7 +14,7 @@ class App : Application() {
         CrashLog.install(this)
         AiSettings.init(this)
         PieceClassifier.load(this)
-        Chess.useStockfish(File(applicationInfo.nativeLibraryDir, "libstockfish.so"))
+        Chess.useStockfishFrom(File(applicationInfo.nativeLibraryDir))
         GameRegistry.register(RacingModule())
         GameRegistry.register(LudoModule())
         GameRegistry.register(ChessModule())

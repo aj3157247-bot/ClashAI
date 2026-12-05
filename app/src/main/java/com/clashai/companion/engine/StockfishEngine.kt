@@ -33,6 +33,20 @@ internal object StockfishEngine {
     @Volatile
     private var failures = 0
 
+    /** Picks the faster dot-product build when the CPU supports it, otherwise the standard one. */
+    fun pick(dir: File): File {
+        val std = File(dir, "libstockfish.so")
+        val dp = File(dir, "libstockfish_dp.so")
+        if (dp.exists()) {
+            try {
+                val info = File("/proc/cpuinfo").readText()
+                if (info.contains("asimddp")) return dp
+            } catch (_: Throwable) {
+            }
+        }
+        return std
+    }
+
     fun setBinary(f: File) {
         binary = f
         failures = 0
@@ -98,9 +112,10 @@ internal object StockfishEngine {
                 kill()
                 return false
             }
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 6)
             send("setoption name Threads value $threads")
-            send("setoption name Hash value 64")
+            send("setoption name Hash value 128")
+            send("setoption name Move Overhead value 150")
             send("isready")
             if (!waitFor("readyok", 8000)) {
                 kill()

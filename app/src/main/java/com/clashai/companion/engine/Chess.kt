@@ -271,6 +271,11 @@ object Chess {
         StockfishEngine.setBinary(binary)
     }
 
+    /** Same, but looks in the app's native library folder and picks the fastest build for this phone. */
+    fun useStockfishFrom(libDir: java.io.File) {
+        StockfishEngine.setBinary(StockfishEngine.pick(libDir))
+    }
+
     @Volatile
     private var sfUsed = false
 

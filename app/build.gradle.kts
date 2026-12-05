@@ -12,6 +12,11 @@ android {
         targetSdk = 35
         versionCode = 5
         versionName = "0.5.0"
+        ndk { abiFilters += "arm64-v8a" }
+    }
+    packaging {
+        // Stockfish is an executable stored as libstockfish.so; it must be extracted to disk to be started.
+        jniLibs { useLegacyPackaging = true }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

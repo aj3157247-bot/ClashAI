@@ -749,7 +749,7 @@ class ChessModule : GameModule {
         // destination square itself, so one more tap there picks the queen. (If the app promotes
         // automatically, this tap only selects the new queen, which is harmless.)
         if (Chess.promo(move) != 0) taps.addLast(b)
-        AdviceLog.info("شطرنج: ${Chess.name(move)} را بازی می‌کنم (عمق ${Chess.lastDepth()}، ارزیابی ${Chess.lastScore()})")
+        AdviceLog.info("شطرنج: ${Chess.name(move)} را بازی می‌کنم [${Chess.engineName()}] (عمق ${Chess.lastDepth()}، ارزیابی ${Chess.lastScore()})")
         val first = taps.removeFirst()
         nextAt = now + TAP_GAP_MS
         return GameAction.Tap(first[0] / cachedW.coerceAtLeast(1), first[1] / cachedH.coerceAtLeast(1))

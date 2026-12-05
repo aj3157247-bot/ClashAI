@@ -263,12 +263,21 @@ object Chess {
     /** Forget everything learned in the previous game (call when a new game starts). */
     fun newGame() {
         engine.newGame()
+        StockfishEngine.newGame()
     }
 
-    /** Depth reached and score (centipawns, for the side to move) of the last search. */
-    fun lastDepth(): Int = engine.lastDepth
+    /** Turns on the real Stockfish (a UCI executable). Without it, the built-in engine plays. */
+    fun useStockfish(binary: java.io.File) {
+        StockfishEngine.setBinary(binary)
+    }
 
-    fun lastScore(): Int = engine.lastScore
+    @Volatile
+    private var sfUsed = false
+
+    /** Depth reached and score (centipawns, for the side to move) of the last search. */
+    fun lastDepth(): Int = if (sfUsed) StockfishEngine.lastDepth else engine.lastDepth
+
+    fun lastScore(): Int = if (sfUsed) StockfishEngine.lastScore else engine.lastScore
 
     /**
      * Returns the best move for the side to move, or -1 when there is no legal move.
@@ -276,7 +285,9 @@ object Chess {
      * `timeMs` is a hard limit. The engine stops earlier when the answer is already clear.
      */
     fun bestMove(pos: ChessPos, timeMs: Long, prior: List<ChessPos>): Int {
-        val m = engine.bestMove(pos, timeMs, prior)
+        var m = StockfishEngine.bestMove(pos, timeMs)
+        sfUsed = m >= 0
+        if (m < 0) m = engine.bestMove(pos, timeMs, prior)
         // The touch layer can only pick the queen in a promotion dialog, so never choose another piece.
         if (m >= 0 && promo(m) != 0 && promo(m) != Q) return mv(from(m), to(m), Q)
         return m

@@ -414,9 +414,11 @@ class ChessModule : GameModule {
             if (piece == Chess.K) brightKingRow = i / 8
             if (piece == -Chess.K) darkKingRow = i / 8
         }
-        // A king in check is drawn on a red glow, so its shape is often not recognised. When a king is missing,
-        // an unrecognised piece of that army is that king (at most two such pieces are tolerated).
-        if (unknown.size > 2) return false
+        // Squares that were not recognised (a king in check sits on a red glow, the last-move marks tint squares).
+        // 1. A missing king: an unrecognised piece of that army is the king.
+        // 2. Anything else: take the nearest known piece shape. A good guess beats giving up; the tracker
+        //    corrects wrong kinds later and the sanity checks below reject impossible positions.
+        if (unknown.size > 4) return false
         var haveBrightKing = brightKingRow >= 0
         var haveDarkKing = darkKingRow >= 0
         for (i in unknown) {
@@ -425,13 +427,20 @@ class ChessModule : GameModule {
                 kind[i] = Chess.K
                 brightKingRow = i / 8
                 haveBrightKing = true
-            } else if (!bright && !haveDarkKing) {
+                continue
+            }
+            if (!bright && !haveDarkKing) {
                 kind[i] = -Chess.K
                 darkKingRow = i / 8
                 haveDarkKing = true
-            } else {
-                return false
+                continue
             }
+            val f = feats[i] ?: return false
+            val guess = PieceClassifier.classify(
+                f, bright, PieceClassifier.hintOnSquare(px, cachedW, cachedH, g, i / 8, i % 8), false, true
+            )
+            if (guess == 0 || guess == Chess.K || guess == -Chess.K) return false
+            kind[i] = guess
         }
         // Which army stands at the bottom of the screen (= the army we play)?
         //  1. If we saw this game start, we know it: the board never turns around during a game.
@@ -663,6 +672,7 @@ class ChessModule : GameModule {
                     mismatch = 0
                 } else {
                     if (mismatch >= LOST_AFTER) {
+                        DebugDump.save(frame, "chess_lost")
                         AdviceLog.info("شطرنج: وضعیت صفحه با بازی من نمی‌خواند و خواندن مهره‌ها هم نشد؛ منتظر می‌مانم (با Restart در بازی دوباره شروع می‌شود)")
                     } else {
                         AdviceLog.info("شطرنج: صبر برای پایان انیمیشن...")

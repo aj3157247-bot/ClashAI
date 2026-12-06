@@ -20,25 +20,34 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Build Stockfish for Android (arm64)
+      - name: Build Stockfish for Android (arm64, strongest build)
         run: |
           set -e
           git clone --depth 1 --branch sf_17.1 https://github.com/official-stockfish/Stockfish.git /tmp/sf
           NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}}"
+          echo "NDK=$NDK"
           export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           cd /tmp/sf/src
-          make -j4 build ARCH=armv8 COMP=ndk
-          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
-          cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish.so"
-          # Faster build for phones with the dot-product instructions (most phones since ~2018). Optional.
-          make clean || true
-          if make -j4 build ARCH=armv8-dotprod COMP=ndk; then
-            cp stockfish "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/libstockfish_dp.so"
-          else
-            echo "dotprod build failed; the standard build is used on all phones"
+          # The strongest ARM build (dot-product NNUE). Only if the compiler rejects it, fall back to plain armv8.
+          if ! make -j4 build ARCH=armv8-dotprod COMP=ndk; then
+            echo "::warning::armv8-dotprod build failed, using armv8"
+            make clean || true
+            make -j4 build ARCH=armv8 COMP=ndk
           fi
+          file stockfish || true
+          readelf -d stockfish | grep NEEDED || true
+          DEST="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          mkdir -p "$DEST"
+          cp stockfish "$DEST/libstockfish.so"
+          if readelf -d stockfish | grep -q "libc++_shared.so"; then
+            cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$DEST/"
+          fi
+          ls -l "$DEST"
       - name: Build debug APK
         run: gradle assembleDebug
+      - name: Check that Stockfish is inside the APK
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep libstockfish.so
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

@@ -385,13 +385,26 @@ class ChessModule : GameModule {
         val px = cachedPx ?: return false
         for (m in 0..1) {
             val obs = obsFor(m)
-            val t = splitThreshold(obs) ?: continue
+            val t = splitThreshold(obs)
+            if (t == null) {
+                bootWhy = "رنگ مهره‌های سفید و سیاه جدا نشد"
+                continue
+            }
             if (buildFromScreen(obs, t, m, px, g)) return true
         }
         return false
     }
 
+    @Volatile
+    private var bootWhy = ""
+
+    private fun bad(why: String): Boolean {
+        bootWhy = why
+        return false
+    }
+
     private fun buildFromScreen(obs: Obs, t: Int, m: Int, px: IntArray, g: BoardDetector.Geo): Boolean {
+        bootWhy = ""
         val feats = squareFeatures(obs.occ)
         val kind = IntArray(64)
         val unknown = ArrayList<Int>()
@@ -418,7 +431,7 @@ class ChessModule : GameModule {
         // 1. A missing king: an unrecognised piece of that army is the king.
         // 2. Anything else: take the nearest known piece shape. A good guess beats giving up; the tracker
         //    corrects wrong kinds later and the sanity checks below reject impossible positions.
-        if (unknown.size > 4) return false
+        if (unknown.size > 10) return bad("خیلی از مهره‌ها ناشناخته‌اند (${unknown.size})")
         var haveBrightKing = brightKingRow >= 0
         var haveDarkKing = darkKingRow >= 0
         for (i in unknown) {
@@ -435,11 +448,11 @@ class ChessModule : GameModule {
                 haveDarkKing = true
                 continue
             }
-            val f = feats[i] ?: return false
+            val f = feats[i] ?: return bad("خانه‌ی ناشناخته بدون ویژگی")
             val guess = PieceClassifier.classify(
                 f, bright, PieceClassifier.hintOnSquare(px, cachedW, cachedH, g, i / 8, i % 8), false, true
             )
-            if (guess == 0 || guess == Chess.K || guess == -Chess.K) return false
+            if (guess == 0 || guess == Chess.K || guess == -Chess.K) return bad("مهره‌ی خانه ${i} قابل حدس نبود")
             kind[i] = guess
         }
         // Which army stands at the bottom of the screen (= the army we play)?
@@ -470,6 +483,20 @@ class ChessModule : GameModule {
         else brightBottomCount >= brightTop
         val flip = !brightBottom
 
+        // A pawn can never stand on the first or last row: that is a misread piece (often on a highlighted square).
+        for (i in 0..63) {
+            val k = kind[i]
+            if ((k == Chess.P || k == -Chess.P) && (i / 8 == 0 || i / 8 == 7)) {
+                val f = feats[i]
+                val bright = obs.feat[i] > t
+                val fix = if (f == null) 0 else PieceClassifier.classify(
+                    f, bright, PieceClassifier.hintOnSquare(px, cachedW, cachedH, g, i / 8, i % 8), false, true, true
+                )
+                if (fix == 0 || fix == Chess.K || fix == -Chess.K) return bad("پیاده روی ردیف آخر و اصلاح نشد")
+                kind[i] = fix
+            }
+        }
+
         val board = ByteArray(64)
         for (i in 0..63) {
             if (kind[i] == 0) continue
@@ -493,15 +520,15 @@ class ChessModule : GameModule {
             if (v == -Chess.K) bk++
             if (v == Chess.P) {
                 wp++
-                if (s < 8 || s >= 56) return false
+                if (s < 8 || s >= 56) return bad("پیاده روی ردیف آخر")
             }
             if (v == -Chess.P) {
                 bp++
-                if (s < 8 || s >= 56) return false
+                if (s < 8 || s >= 56) return bad("پیاده روی ردیف آخر")
             }
             if (v > 0) wn++ else if (v < 0) bn++
         }
-        if (wk != 1 || bk != 1 || wp > 8 || bp > 8 || wn > 16 || bn > 16) return false
+        if (wk != 1 || bk != 1 || wp > 8 || bp > 8 || wn > 16 || bn > 16) return bad("شمارش مهره‌ها درست نیست (شاه سفید $wk، شاه سیاه $bk، پیاده‌ها $wp/$bp، مهره‌ها $wn/$bn)")
 
         var castle = 0
         if (board[4].toInt() == Chess.K) {
@@ -522,7 +549,7 @@ class ChessModule : GameModule {
         }
         // The side that just moved cannot be in check. If it is, the turn guess was wrong.
         if (Chess.inCheck(board, !whiteToMove)) whiteToMove = !whiteToMove
-        if (Chess.inCheck(board, !whiteToMove)) return false
+        if (Chess.inCheck(board, !whiteToMove)) return bad("موقعیت خوانده‌شده غیرقانونی است (کیش نوبت اشتباه)")
 
         mode = m
         threshold = t
@@ -673,7 +700,7 @@ class ChessModule : GameModule {
                 } else {
                     if (mismatch >= LOST_AFTER) {
                         DebugDump.save(frame, "chess_lost")
-                        AdviceLog.info("شطرنج: وضعیت صفحه با بازی من نمی‌خواند و خواندن مهره‌ها هم نشد؛ منتظر می‌مانم (با Restart در بازی دوباره شروع می‌شود)")
+                        AdviceLog.info("شطرنج: وضعیت صفحه با بازی من نمی‌خواند و خواندن مهره‌ها هم نشد [$bootWhy]؛ منتظر می‌مانم (با Restart در بازی دوباره شروع می‌شود)")
                     } else {
                         AdviceLog.info("شطرنج: صبر برای پایان انیمیشن...")
                     }

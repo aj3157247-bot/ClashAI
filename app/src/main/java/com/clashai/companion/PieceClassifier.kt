@@ -209,13 +209,14 @@ object PieceClassifier {
      * Returns the signed engine piece (+1..+6 white, -1..-6 black) or 0 when this is not a known piece
      * (an unknown piece set, a half hidden piece...). `white` = the side already decided from brightness.
      */
-    fun classify(f: FloatArray, white: Boolean, hint: Boolean = false, strict: Boolean = false, relaxed: Boolean = false): Int {
+    fun classify(f: FloatArray, white: Boolean, hint: Boolean = false, strict: Boolean = false, relaxed: Boolean = false, noPawn: Boolean = false): Int {
         val sets = templateSets()
         val base = if (white) 0 else 6
         var best = -1
         var bestD = Float.MAX_VALUE
         var second = Float.MAX_VALUE
         for (k in 0..5) {
+            if (noPawn && k == 0) continue
             var d = Float.MAX_VALUE
             for (t in sets) {
                 val dk = dist(f, t[base + k], hint)

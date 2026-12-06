@@ -44,15 +44,54 @@ internal object StockfishEngine {
     var lastError: String = "هنوز تست نشده"
         private set
 
+    private var candidates: List<File> = emptyList()
+    private var idx = 0
+
     private fun fail(reason: String) {
         failures++
         lastFailAt = System.currentTimeMillis()
         lastError = reason
+        // This build crashes on this phone: switch to the next build (plain ARMv8) at once.
+        if (idx + 1 < candidates.size) {
+            idx++
+            binary = candidates[idx]
+            failures = 0
+            kill()
+            lastError = reason + " ← نسخه‌ی سازگارتر امتحان می‌شود"
+        }
+    }
+
+    private fun cpuHasDotprod(): Boolean = try {
+        File("/proc/cpuinfo").readText().contains("asimddp")
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun exitInfo(): String {
+        val p = proc ?: return ""
+        return try {
+            if (p.isAlive) "" else " (کد خروج ${p.exitValue()})"
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    /**
+     * Looks in the native library folder. The fast dot-product build is tried first on phones that support it;
+     * if it crashes, the plain ARMv8 build (works on every 64-bit phone) takes over automatically.
+     */
+    fun setDir(dir: File) {
+        val std = File(dir, "libstockfish.so")
+        val dp = File(dir, "libstockfish_dp.so")
+        val list = ArrayList<File>()
+        if (dp.exists() && cpuHasDotprod()) list.add(dp)
+        list.add(std)
+        candidates = list
+        idx = 0
+        setBinary(list[0])
     }
 
     /** The Stockfish executable in the app's native library folder (only the strongest build is shipped). */
-    fun pick(dir: File): File = File(dir, "libstockfish.so")
-
     fun setBinary(f: File) {
         binary = f
         failures = 0
@@ -76,23 +115,46 @@ internal object StockfishEngine {
      */
     @Synchronized
     fun selfTest(): String {
-        val b = binary
-        if (b == null) {
+        if (binary == null) {
             lastError = "مسیر Stockfish تنظیم نشده"
             return lastError
         }
-        if (!b.exists()) {
-            lastError = "فایل Stockfish داخل APK نیست (${b.name})"
-            return lastError
+        val tries = if (candidates.isEmpty()) 1 else candidates.size
+        for (attempt in 0 until tries) {
+            val b = binary ?: break
+            if (!b.exists()) {
+                lastError = "فایل Stockfish داخل APK نیست (${b.name})"
+                return lastError
+            }
+            kill()
+            failures = 0
+            if (ensureStarted() && testSearch()) {
+                lastError = ""
+                return "Stockfish آماده است ($idName، ${b.name})"
+            }
         }
-        kill()
-        failures = 0
-        if (!ensureStarted()) {
-            if (lastError == "هنوز تست نشده") lastError = "Stockfish اجرا نشد"
-            return "Stockfish: " + lastError
+        return "Stockfish: " + lastError
+    }
+
+    /** A short real search: some builds start fine but crash as soon as they think (unsupported CPU instructions). */
+    private fun testSearch(): Boolean {
+        return try {
+            lines.clear()
+            send("position startpos")
+            send("go depth 8")
+            val end = System.currentTimeMillis() + 15000L
+            while (true) {
+                val left = end - System.currentTimeMillis()
+                if (left <= 0) break
+                val l = lines.poll(left, TimeUnit.MILLISECONDS) ?: break
+                if (l.startsWith("bestmove")) return true
+            }
+            fail("Stockfish هنگام فکر کردن بسته شد" + exitInfo())
+            false
+        } catch (e: Throwable) {
+            fail("آزمایش Stockfish شکست خورد: " + (e.message ?: e.javaClass.simpleName) + exitInfo())
+            false
         }
-        lastError = ""
-        return "Stockfish آماده است ($idName)"
     }
 
     private fun send(cmd: String) {
@@ -160,9 +222,9 @@ internal object StockfishEngine {
                 kill()
                 return false
             }
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 6)
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
             send("setoption name Threads value $threads")
-            send("setoption name Hash value 128")
+            send("setoption name Hash value 64")
             send("setoption name Move Overhead value 150")
             send("isready")
             if (!waitFor("readyok", 15000)) {
@@ -266,7 +328,8 @@ internal object StockfishEngine {
             fail("حرکت Stockfish با قوانین برنامه نخواند")
             return -1
         } catch (e: Throwable) {
-            fail("خطا در Stockfish: " + (e.message ?: e.javaClass.simpleName))
+            val ex = exitInfo()
+            fail("خطا در Stockfish: " + (e.message ?: e.javaClass.simpleName) + ex)
             kill()
             return -1
         }

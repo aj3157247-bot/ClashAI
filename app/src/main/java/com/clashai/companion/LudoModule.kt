@@ -19,6 +19,12 @@ class LudoModule : GameModule {
 
     override val id: String = "ludo_offline"
 
+    /** Ludo is played at the fastest screenshot rate; the dice is read twice in a row to stay accurate. */
+    override val realtime: Boolean = true
+    override val idleFallbackMs: Long = 20_000L
+
+    private var lastDice = 0
+
     private enum class Phase { ROLL, READ }
 
     private var phase = Phase.ROLL
@@ -93,6 +99,7 @@ class LudoModule : GameModule {
             }
             phase = Phase.READ
             readFails = 0
+            lastDice = 0
             nextAt = now + DICE_SETTLE_MS
             AdviceLog.info("لودو: پرتاب تاس")
             return GameAction.Tap(die.cx / img.w, die.cy / img.h)
@@ -105,7 +112,7 @@ class LudoModule : GameModule {
             // Look again a few times before deciding that it is not our turn.
             turnFails++
             if (turnFails < 4) {
-                nextAt = now + 450L
+                nextAt = now + 300L
                 AdviceLog.info("لودو: تاس هنوز نچرخیده یا نوبت حریف است؛ دوباره نگاه می‌کنم")
                 return GameAction.Wait
             }
@@ -124,12 +131,20 @@ class LudoModule : GameModule {
                 phase = Phase.ROLL
                 nextAt = now + 1000L
             } else {
-                nextAt = now + 420L
+                nextAt = now + 250L
             }
             DebugDump.save(frame, "ludo_dice")
             AdviceLog.info("لودو: عدد تاس خوانده نشد")
             return GameAction.Wait
         }
+
+        // Read the dice twice in a row: a die that is still turning can show a wrong face for a moment.
+        if (dice != lastDice) {
+            lastDice = dice
+            nextAt = now + 200L
+            return GameAction.Wait
+        }
+        lastDice = 0
 
         val pieces = detectPieces(img, geo)
         if (pieces.blue.isEmpty()) DebugDump.save(frame, "ludo_nopieces")
@@ -693,9 +708,9 @@ class LudoModule : GameModule {
         private const val BY0 = 647.2f
         private const val CELL_X = 64.33f
 
-        private const val DICE_SETTLE_MS = 1100L
-        private const val MOVE_ANIM_MS = 1600L
-        private const val NOT_MY_TURN_MS = 1600L
+        private const val DICE_SETTLE_MS = 600L
+        private const val MOVE_ANIM_MS = 950L
+        private const val NOT_MY_TURN_MS = 900L
 
         private const val TAP_LIFT = 28f
         private const val FINISH_INDEX = 56

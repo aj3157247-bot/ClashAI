@@ -15,6 +15,14 @@ class App : Application() {
         AiSettings.init(this)
         PieceClassifier.load(this)
         Chess.useStockfishFrom(File(applicationInfo.nativeLibraryDir))
+        // Start Stockfish now (loads its network) and report whether it works.
+        Thread {
+            val report = Chess.selfTestStockfish()
+            AdviceLog.info(report)
+        }.apply {
+            isDaemon = true
+            start()
+        }
         GameRegistry.register(RacingModule())
         GameRegistry.register(LudoModule())
         GameRegistry.register(ChessModule())

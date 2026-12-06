@@ -28,18 +28,20 @@ jobs:
           echo "NDK=$NDK"
           export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           cd /tmp/sf/src
-          # The strongest ARM build (dot-product NNUE). Only if the compiler rejects it, fall back to plain armv8.
-          if ! make -j4 build ARCH=armv8-dotprod COMP=ndk; then
-            echo "::warning::armv8-dotprod build failed, using armv8"
-            make clean || true
-            make -j4 build ARCH=armv8 COMP=ndk
-          fi
-          file stockfish || true
-          readelf -d stockfish | grep NEEDED || true
           DEST="$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$DEST"
+          # 1) Plain ARMv8 build: runs on every 64-bit phone. This one is required.
+          make -j4 build ARCH=armv8 COMP=ndk
           cp stockfish "$DEST/libstockfish.so"
-          if readelf -d stockfish | grep -q "libc++_shared.so"; then
+          # 2) Faster dot-product build, used only on phones whose CPU supports it (the app switches by itself).
+          make clean || true
+          if make -j4 build ARCH=armv8-dotprod COMP=ndk; then
+            cp stockfish "$DEST/libstockfish_dp.so"
+          else
+            echo "::warning::armv8-dotprod build failed; only the plain build is shipped"
+          fi
+          readelf -d "$DEST/libstockfish.so" | grep NEEDED || true
+          if readelf -d "$DEST/libstockfish.so" | grep -q "libc++_shared.so"; then
             cp "$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" "$DEST/"
           fi
           ls -l "$DEST"

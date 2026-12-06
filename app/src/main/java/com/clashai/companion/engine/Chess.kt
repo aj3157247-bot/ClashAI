@@ -280,7 +280,14 @@ object Chess {
     private var sfUsed = false
 
     /** Which engine chose the last move (shown in the bot's log). */
-    fun engineName(): String = if (sfUsed) "Stockfish" else "موتور داخلی"
+    fun engineName(): String {
+        if (sfUsed) return "Stockfish"
+        val why = StockfishEngine.lastError
+        return if (why.isEmpty()) "موتور داخلی" else "موتور داخلی؛ علت: $why"
+    }
+
+    /** Starts Stockfish and returns a one-line status (call from a background thread). */
+    fun selfTestStockfish(): String = StockfishEngine.selfTest()
 
     /** Depth reached and score (centipawns, for the side to move) of the last search. */
     fun lastDepth(): Int = if (sfUsed) StockfishEngine.lastDepth else engine.lastDepth

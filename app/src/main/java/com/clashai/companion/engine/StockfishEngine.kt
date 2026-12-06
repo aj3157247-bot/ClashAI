@@ -33,28 +33,66 @@ internal object StockfishEngine {
     @Volatile
     private var failures = 0
 
-    /** Picks the faster dot-product build when the CPU supports it, otherwise the standard one. */
-    fun pick(dir: File): File {
-        val std = File(dir, "libstockfish.so")
-        val dp = File(dir, "libstockfish_dp.so")
-        if (dp.exists()) {
-            try {
-                val info = File("/proc/cpuinfo").readText()
-                if (info.contains("asimddp")) return dp
-            } catch (_: Throwable) {
-            }
-        }
-        return std
+    @Volatile
+    private var lastFailAt = 0L
+
+    @Volatile
+    private var idName = "Stockfish"
+
+    /** Why Stockfish is not playing (empty when it works). Shown in the chess log. */
+    @Volatile
+    var lastError: String = "هنوز تست نشده"
+        private set
+
+    private fun fail(reason: String) {
+        failures++
+        lastFailAt = System.currentTimeMillis()
+        lastError = reason
     }
+
+    /** The Stockfish executable in the app's native library folder (only the strongest build is shipped). */
+    fun pick(dir: File): File = File(dir, "libstockfish.so")
 
     fun setBinary(f: File) {
         binary = f
         failures = 0
+        lastError = if (f.exists()) "هنوز تست نشده" else "فایل Stockfish داخل برنامه نیست (${f.name})"
     }
 
     fun available(): Boolean {
         val b = binary ?: return false
-        return failures < 3 && b.exists()
+        if (!b.exists()) {
+            lastError = "فایل Stockfish داخل برنامه نیست (${b.name}) — بیلد GitHub را دوباره بگیر"
+            return false
+        }
+        // After three failures, retry only every 30 seconds so the bot never waits on a broken engine.
+        if (failures >= 3 && System.currentTimeMillis() - lastFailAt < 30_000L) return false
+        return true
+    }
+
+    /**
+     * Starts Stockfish once and lets it identify itself. Returns a one-line report in Persian.
+     * Safe to call from a background thread.
+     */
+    @Synchronized
+    fun selfTest(): String {
+        val b = binary
+        if (b == null) {
+            lastError = "مسیر Stockfish تنظیم نشده"
+            return lastError
+        }
+        if (!b.exists()) {
+            lastError = "فایل Stockfish داخل APK نیست (${b.name})"
+            return lastError
+        }
+        kill()
+        failures = 0
+        if (!ensureStarted()) {
+            if (lastError == "هنوز تست نشده") lastError = "Stockfish اجرا نشد"
+            return "Stockfish: " + lastError
+        }
+        lastError = ""
+        return "Stockfish آماده است ($idName)"
     }
 
     private fun send(cmd: String) {
@@ -90,15 +128,21 @@ internal object StockfishEngine {
         val b = binary ?: return false
         try {
             b.setExecutable(true)
-            val p = ProcessBuilder(b.absolutePath).redirectErrorStream(true).start()
+            val pb = ProcessBuilder(b.absolutePath).redirectErrorStream(true)
+            // A build that links the shared C++ runtime finds it next to the executable.
+            pb.environment()["LD_LIBRARY_PATH"] = b.parentFile?.absolutePath ?: ""
+            val p = pb.start()
             proc = p
             writer = BufferedWriter(OutputStreamWriter(p.outputStream))
             lines.clear()
             val reader = BufferedReader(InputStreamReader(p.inputStream))
+            val firstLines = StringBuilder()
             Thread {
                 try {
                     while (true) {
                         val l = reader.readLine() ?: break
+                        if (firstLines.length < 300) firstLines.append(l).append(' ')
+                        if (l.startsWith("id name ")) idName = l.substring(8).trim()
                         lines.offer(l)
                     }
                 } catch (_: Throwable) {
@@ -108,7 +152,11 @@ internal object StockfishEngine {
                 start()
             }
             send("uci")
-            if (!waitFor("uciok", 8000)) {
+            if (!waitFor("uciok", 10000)) {
+                val alive = p.isAlive
+                val code = if (alive) "" else " (کد خروج ${try { p.exitValue() } catch (_: Throwable) { -1 }})"
+                val why = if (alive) "جواب نداد" else "فوراً بسته شد$code؛ احتمالاً پردازنده‌ی گوشی از این نسخه پشتیبانی نمی‌کند"
+                fail("Stockfish $why ${firstLines.toString().take(120)}")
                 kill()
                 return false
             }
@@ -117,12 +165,14 @@ internal object StockfishEngine {
             send("setoption name Hash value 128")
             send("setoption name Move Overhead value 150")
             send("isready")
-            if (!waitFor("readyok", 8000)) {
+            if (!waitFor("readyok", 15000)) {
+                fail("Stockfish آماده نشد (بارگذاری شبکه‌ی عصبی)")
                 kill()
                 return false
             }
             return true
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            fail("اجرای Stockfish ممکن نشد: " + (e.message ?: e.javaClass.simpleName))
             kill()
             return false
         }
@@ -179,10 +229,7 @@ internal object StockfishEngine {
     @Synchronized
     fun bestMove(pos: ChessPos, timeMs: Long): Int {
         if (!available()) return -1
-        if (!ensureStarted()) {
-            failures++
-            return -1
-        }
+        if (!ensureStarted()) return -1
         try {
             lines.clear()
             lastDepth = 0
@@ -200,7 +247,7 @@ internal object StockfishEngine {
             }
             if (best == null) {
                 send("stop")
-                failures++
+                fail("Stockfish در زمان مقرر جواب نداد")
                 kill()
                 return -1
             }
@@ -212,13 +259,14 @@ internal object StockfishEngine {
             for (lm in Chess.legalMoves(pos)) {
                 if (Chess.from(lm) == Chess.from(m) && Chess.to(lm) == Chess.to(m)) {
                     failures = 0
+                    lastError = ""
                     return if (Chess.promo(lm) != 0) lm else m
                 }
             }
-            failures++
+            fail("حرکت Stockfish با قوانین برنامه نخواند")
             return -1
-        } catch (_: Throwable) {
-            failures++
+        } catch (e: Throwable) {
+            fail("خطا در Stockfish: " + (e.message ?: e.javaClass.simpleName))
             kill()
             return -1
         }

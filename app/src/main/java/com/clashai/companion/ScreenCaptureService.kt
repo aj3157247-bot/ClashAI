@@ -1,12 +1,9 @@
 package com.aiplayer.companion
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.Service
+import android.app.*
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -20,371 +17,175 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import kotlin.math.max
+import java.util.concurrent.atomic.AtomicBoolean
 
+/** User-approved screen capture. Frames are processed on-device and are never uploaded. */
 class ScreenCaptureService : Service() {
-
-    companion object {
-        const val ACTION_START = "com.aiplayer.companion.CAPTURE_START"
-        const val ACTION_STOP = "com.aiplayer.companion.CAPTURE_STOP"
-        const val ACTION_FRAME = "com.aiplayer.companion.CAPTURE_FRAME"
-
-        const val EXTRA_RESULT_CODE = "result_code"
-        const val EXTRA_DATA = "projection_data"
-
-        const val EXTRA_BRIGHTNESS = "brightness"
-        const val EXTRA_RED = "red"
-        const val EXTRA_GREEN = "green"
-        const val EXTRA_BLUE = "blue"
-        const val EXTRA_DESCRIPTION = "description"
-
-        private const val CHANNEL_ID = "ai_player_screen_capture"
-        private const val NOTIFICATION_ID = 1001
-    }
-
     private var projection: MediaProjection? = null
-    private var virtualDisplay: VirtualDisplay? = null
-    private var imageReader: ImageReader? = null
-
-    private var workerThread: HandlerThread? = null
-    private var workerHandler: Handler? = null
-
-    private var frameCounter = 0
-
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            stopCapture()
-            stopSelf()
-        }
-    }
+    private var reader: ImageReader? = null
+    private var display: VirtualDisplay? = null
+    private var worker: HandlerThread? = null
+    private var handler: Handler? = null
+    private val processing = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        createNotificationChannel()
-    }
-
-    override fun onStartCommand(
-        intent: Intent?,
-        flags: Int,
-        startId: Int
-    ): Int {
-
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopCapture()
-                stopSelf()
-                return START_NOT_STICKY
-            }
-
-            ACTION_START -> {
-                startForegroundSafely()
-
-                val resultCode =
-                    intent.getIntExtra(EXTRA_RESULT_CODE, 0)
-
-                val data = getProjectionIntent(intent)
-
-                if (data == null) {
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-
-                startCapture(resultCode, data)
-            }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
         }
+        if (projection != null) return START_STICKY
+        CrMode.current = try {
+            CrRunMode.valueOf(intent?.getStringExtra(EXTRA_MODE) ?: CrRunMode.PLAY.name)
+        } catch (_: Exception) {
+            CrRunMode.PLAY
+        }
+        createNotificationChannel()
+        val notification = Notification.Builder(this, CHANNEL)
+            .setContentTitle("Ai-Player فعال است")
+            .setContentText(if (CrMode.learning) "فقط یادگیری از مشاهده؛ هیچ لمسی انجام نمی‌شود" else "تحلیل محلی بازی؛ برای توقف برنامه را باز کنید")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else startForeground(NOTIFICATION_ID, notification)
 
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        @Suppress("DEPRECATION")
+        val data = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+                   else intent?.getParcelableExtra(EXTRA_DATA)
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            AdviceLog.error("اجازهٔ ضبط صفحه داده نشد")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        try {
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projection = manager.getMediaProjection(resultCode, data)
+            startCapture()
+            running = true
+            if (CrMode.learning) AutoTouchService.setLearningBadge(true, "در حال یادگیری")
+            AdviceLog.info(if (CrMode.learning) "یادگیری فعال شد؛ بازی کن یا ویدئو را پخش کن (هیچ لمسی انجام نمی‌شود)" else "تصویر زنده فعال شد؛ منتظر ورود به نبرد کلش رویال")
+        } catch (e: Exception) {
+            AdviceLog.error("شروع دریافت تصویر ناموفق بود: ${e.message}")
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 
-    private fun getProjectionIntent(intent: Intent): Intent? {
-        return if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_DATA)
-        }
-    }
-
-    private fun startForegroundSafely() {
-        val notification = buildNotification()
-
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
-    }
-
-    private fun startCapture(
-        resultCode: Int,
-        data: Intent
-    ) {
-        if (projection != null) return
-
-        try {
-            val manager =
-                getSystemService(Context.MEDIA_PROJECTION_SERVICE)
-                    as MediaProjectionManager
-
-            projection = manager.getMediaProjection(resultCode, data)
-
-            val currentProjection = projection ?: run {
-                stopSelf()
-                return
-            }
-
-            workerThread = HandlerThread("AIPlayerFrameAnalyzer").also {
-                it.start()
-            }
-
-            workerHandler = Handler(workerThread!!.looper)
-
-            val metrics = getScreenMetrics()
-
-            val width = metrics.widthPixels.coerceAtLeast(1)
-            val height = metrics.heightPixels.coerceAtLeast(1)
-            val density = metrics.densityDpi
-
-            imageReader = ImageReader.newInstance(
-                width,
-                height,
-                PixelFormat.RGBA_8888,
-                2
-            )
-
-            currentProjection.registerCallback(
-                projectionCallback,
-                workerHandler
-            )
-
-            imageReader?.setOnImageAvailableListener(
-                { reader ->
-                    val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-
-                    image.use {
-                        frameCounter++
-
-                        // برای جلوگیری از مصرف زیاد باتری،
-                        // هر چند فریم یک بار تحلیل انجام می‌شود.
-                        if (frameCounter % 8 == 0) {
-                            analyzeFrame(it)
-                        }
-                    }
-                },
-                workerHandler
-            )
-
-            virtualDisplay = currentProjection.createVirtualDisplay(
-                "AIPlayer-ScreenObserver",
-                width,
-                height,
-                density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader!!.surface,
-                null,
-                workerHandler
-            )
-
-            sendDiagnostic(
-                brightness = 0,
-                red = 0,
-                green = 0,
-                blue = 0,
-                description = "مشاهده صفحه فعال شد. در حال دریافت تصویر..."
-            )
-
-        } catch (error: Exception) {
-            sendDiagnostic(
-                0, 0, 0, 0,
-                "خطا در شروع مشاهده صفحه: ${error.message ?: "نامشخص"}"
-            )
-            stopCapture()
-            stopSelf()
-        }
-    }
-
-    private fun getScreenMetrics(): DisplayMetrics {
+    private fun startCapture() {
         val metrics = DisplayMetrics()
-
         @Suppress("DEPRECATION")
-        val windowManager =
-            getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
-        @Suppress("DEPRECATION")
-        windowManager.defaultDisplay.getRealMetrics(metrics)
-
-        return metrics
-    }
-
-    /**
-     * تحلیل ساده رنگ و روشنایی تصویر.
-     * این نسخه کارت‌ها، سربازها یا اکسیر را با دقت تشخیص نمی‌دهد.
-     */
-    private fun analyzeFrame(image: Image) {
-        try {
-            val plane = image.planes.firstOrNull() ?: return
-            val buffer = plane.buffer
-
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val width = image.width
-            val height = image.height
-
-            if (width <= 0 || height <= 0 || pixelStride < 4) return
-
-            val bytes = ByteArray(buffer.remaining())
-            buffer.get(bytes)
-
-            var redTotal = 0L
-            var greenTotal = 0L
-            var blueTotal = 0L
-            var samples = 0
-
-            // نمونه‌برداری پراکنده از تصویر برای کاهش مصرف پردازنده
-            val stepX = max(1, width / 40)
-            val stepY = max(1, height / 40)
-
-            var y = stepY / 2
-
-            while (y < height) {
-                var x = stepX / 2
-
-                while (x < width) {
-                    val index =
-                        y * rowStride + x * pixelStride
-
-                    if (index >= 0 && index + 2 < bytes.size) {
-                        redTotal += bytes[index].toInt() and 0xFF
-                        greenTotal += bytes[index + 1].toInt() and 0xFF
-                        blueTotal += bytes[index + 2].toInt() and 0xFF
-                        samples++
+        (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
+        var width = metrics.widthPixels
+        var height = metrics.heightPixels
+        val density = metrics.densityDpi
+        // The bot reads the screen at about 720 pixels wide (the size its models were made for) instead of the full 1080:
+        // far fewer pixels to copy and average each frame. Everything it computes is relative to the frame size and every
+        // touch is a fraction of the real screen, so nothing else changes. The learning modes keep the full size.
+        if (CrMode.current == CrRunMode.PLAY && width > 760) {
+            val k = 720f / width
+            width = 720
+            height = Math.round(height * k / 2f) * 2
+        }
+        worker = HandlerThread("AiPlayerFrames").also { it.start() }
+        handler = Handler(worker!!.looper)
+        reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        reader!!.setOnImageAvailableListener({ source ->
+            val image = try { source.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
+            if (!processing.compareAndSet(false, true)) { image.close(); return@setOnImageAvailableListener }
+            try {
+                val bitmap = image.toBitmap()
+                image.close()
+                handler?.post {
+                    try {
+                        if (CrMode.learning) {
+                            CrObserver.observe(bitmap, CrMode.current)
+                        } else if (CrBot.enabled) {
+                            val action = CrBot.decide(bitmap)
+                            if (action != null && action !is GameAction.Wait) {
+                                if (!AutoTouchService.perform(action)) {
+                                    if (action is GameAction.Tap && action.cardSelection) CrBot.onCardSelectionCompleted(false)
+                                    else CrBot.onPlacementCompleted(false)
+                                    AdviceLog.error("لمس اجرا نشد؛ سرویس لمس را بررسی کن")
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        AdviceLog.error("خطا در تحلیل فریم: ${e.message}")
+                    } finally {
+                        bitmap.recycle()
+                        processing.set(false)
                     }
-
-                    x += stepX
-                }
-
-                y += stepY
+                } ?: run { bitmap.recycle(); processing.set(false) }
+            } catch (e: Exception) {
+                image.close()
+                processing.set(false)
+                AdviceLog.error("خطا در دریافت تصویر: ${e.message}")
             }
-
-            if (samples == 0) return
-
-            val red = (redTotal / samples).toInt()
-            val green = (greenTotal / samples).toInt()
-            val blue = (blueTotal / samples).toInt()
-
-            val brightness =
-                ((red * 299 + green * 587 + blue * 114) / 1000)
-
-            val description = when {
-                brightness < 45 ->
-                    "تصویر بسیار تاریک است."
-                red > green * 1.25 && red > blue * 1.15 ->
-                    "رنگ قرمز در نمونه تصویر غالب است."
-                blue > red * 1.15 && blue > green * 1.05 ->
-                    "رنگ آبی در نمونه تصویر غالب است."
-                else ->
-                    "تصویر دریافت شد؛ رنگ غالب مشخص نیست."
-            }
-
-            sendDiagnostic(
-                brightness,
-                red,
-                green,
-                blue,
-                description
-            )
-
-        } catch (error: Exception) {
-            sendDiagnostic(
-                0, 0, 0, 0,
-                "خطا در تحلیل فریم: ${error.message ?: "نامشخص"}"
-            )
-        }
+        }, handler)
+        // Android 14+ requires a callback to be registered before creating the virtual display.
+        projection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { stopSelf() }
+        }, handler)
+        display = projection?.createVirtualDisplay(
+            "AiPlayerCapture", width, height, density,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader!!.surface, null, handler
+        )
+        if (display == null) throw IllegalStateException("ساخت نمایشگر مجازی ناموفق بود")
     }
 
-    private fun sendDiagnostic(
-        brightness: Int,
-        red: Int,
-        green: Int,
-        blue: Int,
-        description: String
-    ) {
-        val intent = Intent(ACTION_FRAME).apply {
-            setPackage(packageName)
-            putExtra(EXTRA_BRIGHTNESS, brightness)
-            putExtra(EXTRA_RED, red)
-            putExtra(EXTRA_GREEN, green)
-            putExtra(EXTRA_BLUE, blue)
-            putExtra(EXTRA_DESCRIPTION, description)
+    private fun Image.toBitmap(): Bitmap {
+        val plane = planes[0]
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowPadding = rowStride - pixelStride * width
+        if (rowPadding == 0) {
+            val direct = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            direct.copyPixelsFromBuffer(plane.buffer)
+            return direct
         }
-
-        sendBroadcast(intent)
-    }
-
-    private fun stopCapture() {
-        try {
-            imageReader?.setOnImageAvailableListener(null, null)
-            virtualDisplay?.release()
-            imageReader?.close()
-
-            projection?.unregisterCallback(projectionCallback)
-            projection?.stop()
-        } catch (_: Exception) {
-        }
-
-        virtualDisplay = null
-        imageReader = null
-        projection = null
-
-        workerThread?.quitSafely()
-        workerThread = null
-        workerHandler = null
+        val padded = Bitmap.createBitmap(width + rowPadding / pixelStride, height, Bitmap.Config.ARGB_8888)
+        padded.copyPixelsFromBuffer(plane.buffer)
+        val cropped = Bitmap.createBitmap(padded, 0, 0, width, height)
+        padded.recycle()
+        return cropped
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "AI Player Screen Observer",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "مشاهده صفحه با اجازه کاربر"
-            }
-
-            val manager =
-                getSystemService(NotificationManager::class.java)
-
-            manager.createNotificationChannel(channel)
-        }
-    }
-
-    private fun buildNotification(): Notification {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("AI Player فعال است")
-                .setContentText("مشاهده صفحه با اجازه شما در حال اجراست.")
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .setOngoing(true)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-                .setContentTitle("AI Player فعال است")
-                .setContentText("مشاهده صفحه فعال است.")
-                .setSmallIcon(android.R.drawable.ic_menu_view)
-                .setOngoing(true)
-                .build()
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(CHANNEL, "Ai-Player screen analysis", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
 
     override fun onDestroy() {
-        stopCapture()
+        running = false
+        CrObserver.stop()
+        CrMode.current = CrRunMode.PLAY
+        CrBot.enabled = false
+        CrBot.cancelPendingTouch()
+        CrBot.resetSession()
+        display?.release(); display = null
+        reader?.close(); reader = null
+        projection?.stop(); projection = null
+        worker?.quitSafely(); worker = null; handler = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        AdviceLog.info("اتصال به بازی متوقف شد")
         super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_STOP = "com.aiplayer.companion.STOP_CAPTURE"
+        const val EXTRA_RESULT = "capture_result"
+        const val EXTRA_DATA = "capture_data"
+        const val EXTRA_MODE = "capture_mode"
+        /** True while the capture service runs (for the buttons). */
+        @Volatile var running: Boolean = false
+        private const val CHANNEL = "ai_player_capture"
+        private const val NOTIFICATION_ID = 701
     }
 }

@@ -771,15 +771,24 @@ class ChessModule : GameModule {
         // The tracked position must agree with the screen before the bot touches anything.
         val verified = verifyPosition(p)
         if (verified == null) {
-            AdviceLog.info("شطرنج: موقعیت ثبت‌شده با صفحه نمی‌خواند؛ دوباره از روی صفحه می‌خوانم")
+            AdviceLog.info("شطرنج: موقعیت ثبت‌شده با صفحه نمی‌خواند ($verifyWhy)؛ دوباره از روی صفحه می‌خوانم")
             if (!bootstrap(now)) {
-                nextAt = now + 700L
-                return GameAction.Wait
-            }
-            p = pos ?: return GameAction.Wait
-            if (p.whiteToMove != weWhite) {
-                nextAt = now + 350L
-                return GameAction.Wait
+                resyncFails++
+                if (resyncFails < 8) {
+                    nextAt = now + 700L
+                    return GameAction.Wait
+                }
+                // The screen cannot be read for several seconds. Waiting forever loses the game for sure,
+                // so play on from the last recorded position (an illegal tap is simply refused by the site).
+                resyncFails = 0
+                AdviceLog.info("شطرنج: خواندن صفحه ممکن نشد [$bootWhy]؛ با آخرین موقعیت ثبت‌شده بازی می‌کنم")
+            } else {
+                resyncFails = 0
+                p = pos ?: return GameAction.Wait
+                if (p.whiteToMove != weWhite) {
+                    nextAt = now + 350L
+                    return GameAction.Wait
+                }
             }
         } else if (verified !== p) {
             p = verified
@@ -880,7 +889,12 @@ class ChessModule : GameModule {
      *    screen is clear about it. This stops the bot from treating an enemy piece as its own, which made it tap the
      *    opponent's pieces.
      */
+    @Volatile
+    private var verifyWhy = ""
+    private var resyncFails = 0
+
     private fun verifyPosition(p: ChessPos): ChessPos? {
+        verifyWhy = ""
         val px = cachedPx ?: return p
         val g = geo ?: return p
         val obs = obsFor(mode)
@@ -891,7 +905,11 @@ class ChessModule : GameModule {
             val sq = engineSq(i / 8, i % 8)
             val cur = board[sq].toInt()
             val seen = obs.occ[i]
-            if (seen != (cur != 0)) return null
+            if (seen != (cur != 0)) {
+                val name = "" + ('a' + (sq and 7)) + ('1' + (sq shr 3))
+                verifyWhy = "خانه $name: صفحه " + (if (seen) "پر" else "خالی") + "، ثبت‌شده " + (if (cur != 0) "پر" else "خالی")
+                return null
+            }
             if (!seen) continue
             val seenWhite = obs.feat[i] > threshold
             if (seenWhite == (cur > 0)) continue

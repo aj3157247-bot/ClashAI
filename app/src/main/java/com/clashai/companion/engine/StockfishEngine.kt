@@ -224,7 +224,7 @@ internal object StockfishEngine {
             }
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
             send("setoption name Threads value $threads")
-            send("setoption name Hash value 64")
+            send("setoption name Hash value 128")
             send("setoption name Move Overhead value 150")
             send("isready")
             if (!waitFor("readyok", 15000)) {
